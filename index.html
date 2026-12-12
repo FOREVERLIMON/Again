@@ -1,0 +1,1634 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#F5EFE6">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Again</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #e8e2d8;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #scene {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: default;
+    }
+
+    /* Subtle analog paper grain overlay */
+    .grain-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      opacity: 0.08;
+      mix-blend-mode: multiply;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+      background-size: 200px 200px;
+      transition: opacity 0.8s ease;
+    }
+
+    body.night .grain-overlay {
+      opacity: 0.055;
+      mix-blend-mode: screen;
+    }
+
+    /* Minimal fallback composer shown only when SpeechRecognition is unavailable */
+    #fallback-composer {
+      position: fixed;
+      left: 50%;
+      bottom: 44%;
+      transform: translateX(-50%) translateY(14px);
+      z-index: 30;
+      width: min(86vw, 330px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #fallback-composer.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    #fallback-input {
+      width: 100%;
+      background: rgba(232, 226, 216, 0.96);
+      border: 1px solid rgba(24, 22, 20, 0.16);
+      border-radius: 999px;
+      padding: 12px 20px;
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: 1.15rem;
+      color: #181614;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    body.night #fallback-input {
+      background: rgba(13, 21, 34, 0.96);
+      border-color: rgba(237, 231, 220, 0.24);
+      color: #ede7dc;
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-viewport live canvas -->
+  <canvas id="scene"></canvas>
+  <div class="grain-overlay" aria-hidden="true"></div>
+
+  <!-- Minimal fallback input when Web Speech API is unsupported -->
+  <form id="fallback-composer" autocomplete="off">
+    <input
+      id="fallback-input"
+      type="text"
+      placeholder="ej. tomar agua en 15 segundos"
+      aria-label="Reminder text"
+    />
+  </form>
+
+  <script>
+    (() => {
+      // =======================================================================
+      // 1. PALETTES & DESIGN TOKENS
+      // =======================================================================
+      const STORAGE_KEY = 'again_reminders_v3';
+      const PREFS_KEY = 'again_preferences_v1';
+
+      const SKY_THEMES = {
+        day: {
+          bg: [232, 226, 216],     // #e8e2d8 warm analog cream paper
+          bgEdge: [216, 208, 194], // Soft vignette edge
+          fg: [24, 22, 20],        // #181614 dark ink silhouette
+          rope: [112, 99, 86]      // Warm muted twine
+        },
+        night: {
+          bg: [13, 21, 34],        // #0d1522 deep midnight blue
+          bgEdge: [7, 12, 22],     // Deeper outer vignette
+          fg: [237, 231, 220],     // #ede7dc inverted warm cream silhouette
+          rope: [212, 203, 188]    // Soft pale twine
+        }
+      };
+
+      const GROUND_PALETTE = [
+        {
+          name: 'crimson',
+          base: [158, 27, 30],      // Crimson Red
+          deep: [74, 9, 12],
+          mid: [128, 18, 21],
+          highlight: [210, 52, 46],
+          ridge: [236, 108, 92]
+        },
+        {
+          name: 'pastel-green',
+          base: [120, 152, 114],    // Pastel Green
+          deep: [58, 78, 56],
+          mid: [94, 124, 89],
+          highlight: [164, 194, 150],
+          ridge: [204, 222, 188]
+        },
+        {
+          name: 'pastel-yellow',
+          base: [212, 188, 116],    // Pastel Yellow
+          deep: [126, 104, 52],
+          mid: [176, 152, 86],
+          highlight: [236, 218, 156],
+          ridge: [248, 238, 194]
+        },
+        {
+          name: 'pastel-violet',
+          base: [148, 124, 168],    // Pastel Violet
+          deep: [76, 58, 94],
+          mid: [118, 96, 138],
+          highlight: [188, 166, 206],
+          ridge: [218, 202, 232]
+        },
+        {
+          name: 'blue',
+          base: [66, 108, 158],     // Blue
+          deep: [28, 52, 88],
+          mid: [48, 84, 130],
+          highlight: [108, 152, 202],
+          ridge: [162, 196, 232]
+        },
+        {
+          name: 'pastel-cyan',
+          base: [108, 174, 178],    // Pastel Cyan
+          deep: [48, 96, 104],
+          mid: [82, 142, 148],
+          highlight: [152, 212, 214],
+          ridge: [198, 234, 236]
+        }
+      ];
+
+      // =======================================================================
+      // 2. COLOR & STORAGE HELPERS
+      // =======================================================================
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function lerpRgb(c1, c2, t) {
+        return [
+          c1[0] + (c2[0] - c1[0]) * t,
+          c1[1] + (c2[1] - c1[1]) * t,
+          c1[2] + (c2[2] - c1[2]) * t
+        ];
+      }
+
+      function rgbCss(c, alpha = 1) {
+        if (alpha >= 1) {
+          return `rgb(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])})`;
+        }
+        return `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${alpha})`;
+      }
+
+      function clonePalette(p) {
+        return {
+          name: p.name,
+          base: p.base.slice(),
+          deep: p.deep.slice(),
+          mid: p.mid.slice(),
+          highlight: p.highlight.slice(),
+          ridge: p.ridge.slice()
+        };
+      }
+
+      function loadPrefs() {
+        try {
+          const raw = localStorage.getItem(PREFS_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            return {
+              isNight: typeof parsed.isNight === 'boolean' ? parsed.isNight : false,
+              paletteIndex: (typeof parsed.paletteIndex === 'number' && Number.isInteger(parsed.paletteIndex) && parsed.paletteIndex >= 0 && parsed.paletteIndex < GROUND_PALETTE.length)
+                ? parsed.paletteIndex
+                : 0,
+              character: parsed.character === 'woman' ? 'woman' : 'man'
+            };
+          }
+        } catch (err) {
+          // ignore storage errors
+        }
+        return { isNight: false, paletteIndex: 0, character: 'man' };
+      }
+
+      function savePrefs() {
+        try {
+          localStorage.setItem(PREFS_KEY, JSON.stringify({
+            isNight: state.isNight,
+            paletteIndex: state.groundIndex,
+            character: state.personStyle
+          }));
+        } catch (err) {
+          // ignore storage errors
+        }
+      }
+
+      function loadReminders() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) return parsed;
+          }
+        } catch (err) {
+          // ignore storage errors
+        }
+        return [];
+      }
+
+      function saveReminders() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(reminders));
+        } catch (err) {
+          // ignore storage errors
+        }
+      }
+
+      // =======================================================================
+      // 3. APPLICATION STATE
+      // =======================================================================
+      const prefs = loadPrefs();
+      let reminders = loadReminders();
+
+      const state = {
+        width: window.innerWidth || 390,
+        height: window.innerHeight || 844,
+        dpr: Math.min(window.devicePixelRatio || 1, 1.5),
+        time: 0,
+        lastFrame: performance.now(),
+
+        // Day/Night smooth blend
+        isNight: Boolean(prefs.isNight),
+        skyMix: prefs.isNight ? 1 : 0,
+
+        // Meadow color smooth blend
+        groundIndex: prefs.paletteIndex,
+        groundCurrent: clonePalette(GROUND_PALETTE[prefs.paletteIndex]),
+
+        // Character silhouette ('man' | 'woman')
+        personStyle: prefs.character,
+        personFlip: 1,
+
+        // Smooth, natural pendulum physics synchronized with gentle wind
+        angle: 0.055,
+        angleVel: 0,
+        windStrength: 0.14,
+        targetWindStrength: 0.14,
+        ropeVib: 0,
+
+        // Recording state
+        isRecording: false,
+        recognition: null,
+        interimTranscript: '',
+
+        // Silhouette picket sign on a stick ("palito") state & secondary lag
+        signOpen: false,
+        signProgress: 0,
+        signLagAngle: 0,
+        signLagVel: 0,
+        cameraZoom: 0,
+        activeIndex: 0,
+        signSlideX: 0,
+        signTargetSlideX: 0,
+        signBounds: { x: 0, y: 0, w: 0, h: 0 },
+        personBounds: { x: 0, y: 0, r: 48 },
+
+        // Swing coords cached for sign rendering after grass
+        lastSwingX: 0,
+        lastSwingY: 0,
+        lastCharScale: 0.34,
+
+        // Tactile ripples on ground
+        ripples: []
+      };
+
+      state.groundCurrent = clonePalette(GROUND_PALETTE[state.groundIndex]);
+      if (state.isNight) {
+        document.body.classList.add('night');
+      }
+
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d');
+      const fallbackComposer = document.getElementById('fallback-composer');
+      const fallbackInput = document.getElementById('fallback-input');
+
+      // Procedural meadow arrays batched into 5 tone/depth buckets for silky 60fps
+      const BUCKET_COUNT = 5;
+      let meadowTroughs = [];
+
+      // Offscreen static layer cache (sky gradient + solid velvety ground gradient)
+      const bgCache = document.createElement('canvas');
+      const bgCtx = bgCache.getContext('2d');
+      let bgCacheDirty = true;
+
+      // Precomputed 2048-float trigonometry lookup table (zero Math.sin in hot loop)
+      const LUT_SIZE = 2048;
+      const LUT_MASK = LUT_SIZE - 1;
+      const LUT_SCALE = LUT_SIZE / (Math.PI * 2);
+      const sinLUT = new Float32Array(LUT_SIZE);
+      for (let i = 0; i < LUT_SIZE; i++) {
+        sinLUT[i] = Math.sin((i / LUT_SIZE) * Math.PI * 2);
+      }
+      function fastSin(x) {
+        return sinLUT[(x * LUT_SCALE) & LUT_MASK];
+      }
+
+      // Zero-GC Float32Array typed arrays
+      // Stride: [bx, by, len, bend, phase, waveBase, waveAlt] = 7 floats per strand
+      const STRAND_STRIDE = 7;
+      let strandBuckets = [];
+      let fringeBuckets = [];
+      let cachedBucketColors = ['', '', '', '', ''];
+      let cachedBucketKey = '';
+
+      // =======================================================================
+      // 4. MEADOW GEOMETRY & HORIZON (~65% SKY, ~35% MEADOW)
+      // =======================================================================
+      function getHorizonY(x) {
+        const w = state.width;
+        const h = state.height;
+        const norm = x / Math.max(1, w);
+        const curve = Math.sin(norm * Math.PI) * (h * 0.022);
+        const tilt = (norm - 0.5) * (h * -0.012);
+        return h * 0.65 + curve + tilt;
+      }
+
+      function buildMeadow() {
+        meadowTroughs = [];
+        const tempStrands = Array.from({ length: BUCKET_COUNT }, () => []);
+        const tempFringe = Array.from({ length: BUCKET_COUNT }, () => []);
+
+        const w = state.width;
+        const h = state.height;
+
+        // Soft velvety root-shadow valleys and sunlit wave pools
+        const troughCount = 58;
+        for (let i = 0; i < troughCount; i++) {
+          const depth = Math.pow(Math.random(), 0.78);
+          meadowTroughs.push({
+            xNorm: Math.random() * 1.14 - 0.07,
+            depth,
+            rx: (38 + depth * 105) * (0.75 + Math.random() * 0.6),
+            ry: (10 + depth * 28) * (0.75 + Math.random() * 0.6),
+            rot: (Math.random() - 0.5) * 0.6,
+            phase: Math.random() * Math.PI * 2,
+            isLight: Math.random() > 0.56,
+            alpha: 0.14 + Math.random() * 0.2
+          });
+        }
+        meadowTroughs.sort((a, b) => a.depth - b.depth);
+
+        // Main meadow: 6,200+ ultra-fine, silky hair-like undulating strands
+        const strandCount = Math.min(7600, Math.max(6200, Math.floor(w * 9.5)));
+        for (let i = 0; i < strandCount; i++) {
+          const r = Math.random();
+          const depth = r < 0.24
+            ? (r / 0.24) * 0.24
+            : r < 0.66
+              ? 0.24 + ((r - 0.24) / 0.42) * 0.42
+              : 0.66 + ((r - 0.66) / 0.34) * 0.34;
+
+          const xRaw = Math.random() * 1.12 - 0.06;
+          const tuftBias = Math.sin(xRaw * 17.5 + depth * 9.0) * 0.016 + Math.cos(xRaw * 8.8 - depth * 6.0) * 0.009;
+          const xNorm = xRaw + tuftBias;
+          const bx = xNorm * w;
+          const hy = getHorizonY(bx);
+          const by = hy + depth * (h - hy + 28);
+          const len = 18 + depth * 56 + Math.random() * (14 + depth * 26);
+          const shade = Math.random();
+          const bucketIdx = Math.min(BUCKET_COUNT - 1, Math.floor((depth * 0.52 + shade * 0.48) * BUCKET_COUNT));
+
+          tempStrands[bucketIdx].push(
+            bx,
+            by,
+            len,
+            (Math.random() - 0.5) * 0.85,
+            Math.random() * Math.PI * 2,
+            xNorm * 5.6 + depth * 4.0,
+            xNorm * 11.4 - depth * 6.2
+          );
+        }
+
+        // Dedicated horizon fringe: ~4,000 ultra-fine blades rooted along the crest
+        // so delicate swaying tips feather directly into the open sky
+        const fringeCount = Math.min(4400, Math.max(3800, Math.floor(w * 6.8)));
+        for (let i = 0; i < fringeCount; i++) {
+          const xNorm = Math.random() * 1.08 - 0.04;
+          const depthOffset = Math.pow(Math.random(), 1.65) * 0.055;
+          const bx = xNorm * w;
+          const hy = getHorizonY(bx);
+          const by = hy + depthOffset * (h - hy + 28);
+          const len = 12 + Math.random() * 34;
+          const shade = Math.random();
+          const bucketIdx = Math.min(BUCKET_COUNT - 1, Math.floor(shade * BUCKET_COUNT));
+
+          tempFringe[bucketIdx].push(
+            bx,
+            by,
+            len,
+            (Math.random() - 0.5) * 0.9,
+            Math.random() * Math.PI * 2,
+            xNorm * 5.8,
+            xNorm * 13.4
+          );
+        }
+
+        strandBuckets = tempStrands.map((arr) => new Float32Array(arr));
+        fringeBuckets = tempFringe.map((arr) => new Float32Array(arr));
+        bgCacheDirty = true;
+      }
+
+      // =======================================================================
+      // 5. RESPONSIVE CANVAS DPI SCALING & OFFSCREEN CACHE
+      // =======================================================================
+      function resizeCanvas() {
+        state.width = window.innerWidth || 390;
+        state.height = window.innerHeight || 844;
+        state.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+        canvas.width = Math.floor(state.width * state.dpr);
+        canvas.height = Math.floor(state.height * state.dpr);
+        canvas.style.width = `${state.width}px`;
+        canvas.style.height = `${state.height}px`;
+
+        bgCache.width = canvas.width;
+        bgCache.height = canvas.height;
+        bgCtx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+        buildMeadow();
+        rebuildBgCache();
+      }
+
+      function rebuildBgCache() {
+        const w = state.width;
+        const h = state.height;
+        const bg = lerpRgb(SKY_THEMES.day.bg, SKY_THEMES.night.bg, state.skyMix);
+        const edge = lerpRgb(SKY_THEMES.day.bgEdge, SKY_THEMES.night.bgEdge, state.skyMix);
+
+        // Sky radial gradient
+        const grad = bgCtx.createRadialGradient(
+          w * 0.5,
+          h * 0.36,
+          Math.min(w, h) * 0.08,
+          w * 0.5,
+          h * 0.5,
+          Math.max(w, h) * 0.85
+        );
+        grad.addColorStop(0, rgbCss(bg));
+        grad.addColorStop(1, rgbCss(edge));
+
+        bgCtx.fillStyle = grad;
+        bgCtx.fillRect(0, 0, w, h);
+
+        // Solid gap-free velvety ground gradient below the horizon curve
+        const p = state.groundCurrent;
+        bgCtx.beginPath();
+        bgCtx.moveTo(0, h + 10);
+        for (let x = 0; x <= w; x += 14) {
+          bgCtx.lineTo(x, getHorizonY(x));
+        }
+        bgCtx.lineTo(w, getHorizonY(w));
+        bgCtx.lineTo(w, h + 10);
+        bgCtx.closePath();
+
+        const baseTopY = getHorizonY(w * 0.5) - 8;
+        const groundGrad = bgCtx.createLinearGradient(0, baseTopY, 0, h);
+        groundGrad.addColorStop(0, rgbCss(p.mid));
+        groundGrad.addColorStop(0.28, rgbCss(p.base));
+        groundGrad.addColorStop(0.72, rgbCss(p.mid));
+        groundGrad.addColorStop(1, rgbCss(p.deep));
+        bgCtx.fillStyle = groundGrad;
+        bgCtx.fill();
+
+        bgCacheDirty = false;
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // =======================================================================
+      // 6. AUDIO (ORGANIC CHIME) & HAPTICS
+      // =======================================================================
+      let audioCtx = null;
+      let audioUnlocked = false;
+      let alertInterval = null;
+
+      function ensureAudioUnlocked() {
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) audioCtx = new AC();
+          }
+          if (!audioCtx) return;
+
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+
+          if (!audioUnlocked) {
+            const buffer = audioCtx.createBuffer(1, 1, 22050);
+            const source = audioCtx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(audioCtx.destination);
+            source.start(0);
+            audioUnlocked = true;
+          }
+        } catch (err) {
+          // ignore audio unlock errors
+        }
+      }
+
+      function ensureAudio() {
+        ensureAudioUnlocked();
+      }
+
+      function scheduleGentleChime() {
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        const freqs = [523.25, 659.25];
+        freqs.forEach((f, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, now + idx * 0.14);
+
+          gain.gain.setValueAtTime(0.0001, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.055, now + idx * 0.14 + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 1.45);
+
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 1.5);
+        });
+      }
+
+      function playGentleChime() {
+        try {
+          ensureAudioUnlocked();
+          if (!audioCtx) return;
+
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume()
+              .then(() => {
+                scheduleGentleChime();
+              })
+              .catch(() => {});
+          } else {
+            scheduleGentleChime();
+          }
+        } catch (err) {
+          // ignore audio errors
+        }
+      }
+
+      function triggerGentleVibrate() {
+        try {
+          if (navigator.vibrate) {
+            navigator.vibrate([120, 90, 80]);
+          }
+        } catch (err) {
+          // ignore vibration errors
+        }
+      }
+
+      function startAlertLoop() {
+        stopAlertLoop();
+        playGentleChime();
+        triggerGentleVibrate();
+        alertInterval = window.setInterval(() => {
+          if (!state.signOpen) {
+            stopAlertLoop();
+            return;
+          }
+          playGentleChime();
+          triggerGentleVibrate();
+        }, 2800);
+      }
+
+      function stopAlertLoop() {
+        if (alertInterval !== null) {
+          clearInterval(alertInterval);
+          alertInterval = null;
+        }
+      }
+
+      // =======================================================================
+      // 7. REMINDER PARSING, CREATION & ALERTING
+      // =======================================================================
+      function formatTimeLabel(timestamp) {
+        const d = new Date(timestamp);
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return `${hh}:${mm}`;
+      }
+
+      function parseDueTime(text) {
+        const lower = text.toLowerCase();
+        const now = Date.now();
+
+        const secMatch = lower.match(/en\s+(\d+)\s*seg|in\s+(\d+)\s*sec/);
+        if (secMatch) {
+          const secs = parseInt(secMatch[1] || secMatch[2], 10);
+          if (!Number.isNaN(secs) && secs > 0) return now + secs * 1000;
+        }
+
+        const minMatch = lower.match(/en\s+(\d+)\s*min|in\s+(\d+)\s*min/);
+        if (minMatch) {
+          const mins = parseInt(minMatch[1] || minMatch[2], 10);
+          if (!Number.isNaN(mins) && mins > 0) return now + mins * 60000;
+        }
+
+        const hourMatch = lower.match(/en\s+(\d+)\s*hora|in\s+(\d+)\s*hour/);
+        if (hourMatch) {
+          const hrs = parseInt(hourMatch[1] || hourMatch[2], 10);
+          if (!Number.isNaN(hrs) && hrs > 0) return now + hrs * 3600000;
+        }
+
+        return now + 10000;
+      }
+
+      function createReminder(rawText) {
+        const text = (rawText || '').trim();
+        if (!text) return;
+
+        const dueAt = parseDueTime(text);
+        const cleanText = text
+          .replace(/\s*(en|in)\s+\d+\s*(segundos?|seg|sec|seconds?|minutos?|min|minutes?|horas?|hour|hours?)\b/gi, '')
+          .trim() || text;
+
+        reminders.unshift({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          text: cleanText.charAt(0).toUpperCase() + cleanText.slice(1),
+          dueAt,
+          timeLabel: formatTimeLabel(dueAt),
+          fired: false,
+          acknowledged: false
+        });
+        saveReminders();
+
+        state.ripples.push({
+          x: state.width * 0.5,
+          y: state.height * 0.78,
+          r: 8,
+          alpha: 0.65
+        });
+      }
+
+      function getActiveReminders() {
+        return reminders.filter((r) => r.fired && !r.acknowledged);
+      }
+
+      function triggerTestReminder() {
+        ensureAudio();
+        const now = Date.now();
+        const samples = [
+          'Tomar un vaso de agua',
+          'Respirar hondo un momento',
+          'Salir a caminar 10 min',
+          'Escribirle a mamá'
+        ];
+        const text = samples[Math.floor(Math.random() * samples.length)];
+        reminders.unshift({
+          id: `test_${now}`,
+          text,
+          dueAt: now,
+          timeLabel: formatTimeLabel(now),
+          fired: true,
+          acknowledged: false
+        });
+        saveReminders();
+
+        state.activeIndex = 0;
+        state.signSlideX = 0;
+        state.signTargetSlideX = 0;
+        state.signOpen = true;
+        startAlertLoop();
+      }
+
+      function acknowledgeCurrentReminder() {
+        stopAlertLoop();
+        const active = getActiveReminders();
+        if (active.length === 0) {
+          state.signOpen = false;
+          return;
+        }
+        const current = active[Math.min(state.activeIndex, active.length - 1)];
+        if (current) {
+          current.acknowledged = true;
+          saveReminders();
+        }
+        const remaining = getActiveReminders();
+        if (remaining.length === 0) {
+          state.signOpen = false;
+          state.activeIndex = 0;
+        } else {
+          state.activeIndex = Math.min(state.activeIndex, remaining.length - 1);
+          state.signSlideX = 0;
+          state.signTargetSlideX = 0;
+        }
+      }
+
+      function checkDueReminders() {
+        const now = Date.now();
+        let newlyFired = false;
+        for (let i = 0; i < reminders.length; i++) {
+          const r = reminders[i];
+          if (!r.fired && !r.acknowledged && now >= r.dueAt) {
+            r.fired = true;
+            newlyFired = true;
+          }
+        }
+        if (newlyFired) {
+          saveReminders();
+          state.activeIndex = 0;
+          state.signOpen = true;
+          startAlertLoop();
+        }
+      }
+
+      // =======================================================================
+      // 8. VOICE RECORDING (WEB SPEECH API + FALLBACK)
+      // =======================================================================
+      function startRecording(x, y) {
+        if (state.isRecording) return;
+        ensureAudioUnlocked();
+        state.isRecording = true;
+        state.targetWindStrength = 0.44;
+        state.ropeVib = 0.25;
+        state.interimTranscript = '';
+
+        state.ripples.push({ x, y, r: 6, alpha: 0.72 });
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+          showFallbackComposer();
+          return;
+        }
+
+        try {
+          const recognition = new SpeechRecognition();
+          recognition.lang = 'es-ES';
+          recognition.continuous = false;
+          recognition.interimResults = true;
+
+          recognition.onresult = (event) => {
+            let finalText = '';
+            let interimText = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+              const t = event.results[i][0].transcript;
+              if (event.results[i].isFinal) {
+                finalText += t;
+              } else {
+                interimText += t;
+              }
+            }
+            state.interimTranscript = (finalText || interimText).trim();
+          };
+
+          recognition.onerror = () => {
+            if (!state.interimTranscript) {
+              showFallbackComposer();
+            }
+          };
+
+          recognition.onend = () => {
+            const captured = state.interimTranscript;
+            state.isRecording = false;
+            state.targetWindStrength = 0.14;
+            state.interimTranscript = '';
+            if (captured) {
+              createReminder(captured);
+            }
+          };
+
+          state.recognition = recognition;
+          recognition.start();
+        } catch (err) {
+          showFallbackComposer();
+        }
+      }
+
+      function stopRecording() {
+        if (!state.isRecording) return;
+        state.isRecording = false;
+        state.targetWindStrength = 0.14;
+        if (state.recognition) {
+          try {
+            state.recognition.stop();
+          } catch (err) {
+            // ignore stop errors
+          }
+          state.recognition = null;
+        }
+      }
+
+      function showFallbackComposer() {
+        state.isRecording = false;
+        state.targetWindStrength = 0.14;
+        fallbackComposer.classList.add('visible');
+        window.setTimeout(() => fallbackInput.focus(), 60);
+      }
+
+      fallbackComposer.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = fallbackInput.value.trim();
+        if (val) {
+          createReminder(val);
+        }
+        fallbackInput.value = '';
+        fallbackComposer.classList.remove('visible');
+        fallbackInput.blur();
+      });
+
+      fallbackInput.addEventListener('blur', () => {
+        window.setTimeout(() => {
+          fallbackComposer.classList.remove('visible');
+        }, 120);
+      });
+
+      // =======================================================================
+      // 9. TEXT WRAPPER
+      // =======================================================================
+      function wrapCanvasText(text, cx, startY, maxWidth, lineHeight, maxLines = 3) {
+        const words = text.split(' ');
+        let line = '';
+        const lines = [];
+
+        for (let i = 0; i < words.length; i++) {
+          const test = line ? `${line} ${words[i]}` : words[i];
+          if (ctx.measureText(test).width > maxWidth && line) {
+            lines.push(line);
+            line = words[i];
+          } else {
+            line = test;
+          }
+        }
+        if (line) lines.push(line);
+
+        const count = Math.min(maxLines, lines.length);
+        for (let i = 0; i < count; i++) {
+          let content = lines[i];
+          if (i === count - 1 && lines.length > count) content = `${content}…`;
+          ctx.fillText(content, cx, startY + i * lineHeight);
+        }
+      }
+
+      // =======================================================================
+      // 10. RENDERING (Sky -> Swing & Silhouette -> Grass -> Reminder Sign)
+      // =======================================================================
+      function drawSky() {
+        if (bgCacheDirty) {
+          rebuildBgCache();
+        }
+        ctx.drawImage(bgCache, 0, 0, state.width, state.height);
+      }
+
+      function drawReminderSign(swingX, swingY, charScale, fgColor) {
+        const active = getActiveReminders();
+        if (active.length === 0) return;
+
+        const current = active[Math.min(state.activeIndex, active.length - 1)];
+        if (!current) return;
+
+        const p = Math.max(0, Math.min(1, state.signProgress));
+        const liftEase = 1 - Math.pow(1 - p, 3);
+
+        // Anchor directly to the character's raised hand holding the single stick ("palito")
+        const gripLocalX = lerp(4, 10, liftEase) * charScale;
+        const gripLocalY = lerp(-8, -56, liftEase) * charScale;
+        const swingRot = state.angle * 0.45;
+        const rot = swingRot + 0.045 + state.signLagAngle * 0.58;
+
+        const anchorX = swingX + Math.cos(swingRot) * gripLocalX - Math.sin(swingRot) * gripLocalY;
+        const anchorY = swingY + Math.sin(swingRot) * gripLocalX + Math.cos(swingRot) * gripLocalY;
+
+        // Delicate finalized size proportional to the distant sitting silhouette
+        const stickLen = 38;
+        const cardW = Math.min(state.width * 0.39, 128);
+        const cardH = 46;
+        const slideX = state.signSlideX * 0.55;
+
+        // Screen-space hit bounds accounting for gentle camera ease-in
+        const zoom = 1 + state.cameraZoom * 0.14;
+        const camX = state.width * 0.34;
+        const camY = state.height * 0.54;
+        const screenTopX = camX + (anchorX + slideX - camX) * zoom;
+        const screenTopY = camY + (anchorY - stickLen - camY) * zoom;
+        state.signBounds = {
+          x: screenTopX - (cardW * zoom) * 0.5 - 10,
+          y: screenTopY - cardH * zoom - 10,
+          w: cardW * zoom + 20,
+          h: cardH * zoom + stickLen * zoom + 20
+        };
+
+        // Pure flat silhouette inversion: zero shadows, zero modal cards
+        const bgColor = lerpRgb(SKY_THEMES.day.bg, SKY_THEMES.night.bg, state.skyMix);
+        const signFill = rgbCss(fgColor);
+        const textCutout = rgbCss(bgColor);
+
+        ctx.save();
+        ctx.translate(anchorX + slideX, anchorY);
+        ctx.rotate(rot);
+        ctx.scale(0.62 + 0.38 * liftEase, 0.62 + 0.38 * liftEase);
+        ctx.globalAlpha = Math.max(0, Math.min(1, p * 1.18));
+
+        // 1. Single clean, thin, straight stick ("palito") rising from the character's hand (NO circular grip dot)
+        ctx.strokeStyle = signFill;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 6);
+        ctx.lineTo(0, -stickLen + 4);
+        ctx.stroke();
+
+        // 2. Proportional flat solid silhouette picket sign with 5px rounded corners
+        const x = -cardW * 0.5;
+        const y = -stickLen - cardH + 4;
+        const r = 5;
+
+        ctx.fillStyle = signFill;
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + cardW - r, y);
+        ctx.quadraticCurveTo(x + cardW, y, x + cardW, y + r);
+        ctx.lineTo(x + cardW, y + cardH - r);
+        ctx.quadraticCurveTo(x + cardW, y + cardH, x + cardW - r, y + cardH);
+        ctx.lineTo(x + r, y + cardH);
+        ctx.quadraticCurveTo(x, y + cardH, x, y + cardH - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Light 300-weight modern sans-serif cut-out typography
+        const sansStack = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.fillStyle = textCutout;
+        ctx.textAlign = 'center';
+
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0.9px';
+        ctx.font = `300 6px ${sansStack}`;
+        ctx.globalAlpha = Math.max(0, Math.min(1, p * 1.18)) * 0.72;
+        ctx.fillText(current.timeLabel || '', 0, y + 10.5);
+
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0.2px';
+        ctx.globalAlpha = Math.max(0, Math.min(1, p * 1.18)) * 0.96;
+        ctx.font = `300 8px ${sansStack}`;
+        wrapCanvasText(current.text, 0, y + 20.5, cardW - 16, 9.8, 3);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+
+        // Subtle cut-out pagination dots when multiple reminders are active
+        if (active.length > 1) {
+          const dotGap = 6;
+          const totalW = (active.length - 1) * dotGap;
+          const startX = -totalW * 0.5;
+          for (let i = 0; i < active.length; i++) {
+            ctx.beginPath();
+            ctx.arc(startX + i * dotGap, y + cardH - 6.5, i === state.activeIndex ? 1.6 : 1.0, 0, Math.PI * 2);
+            ctx.fillStyle = rgbCss(bgColor, i === state.activeIndex ? 0.9 : 0.35);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function drawSwingAndPerson() {
+        const w = state.width;
+        const h = state.height;
+        const fg = lerpRgb(SKY_THEMES.day.fg, SKY_THEMES.night.fg, state.skyMix);
+        const rope = lerpRgb(SKY_THEMES.day.rope, SKY_THEMES.night.rope, state.skyMix);
+
+        // Distant artistic silhouette scale anchored left-of-center at w * 0.34
+        const charScale = 0.34;
+        const pivotX = w * 0.34;
+        const pivotY = -h * 0.16;
+        const ropeLen = h * 0.77;
+
+        const swingX = pivotX + Math.sin(state.angle) * ropeLen;
+        const swingY = pivotY + Math.cos(state.angle) * ropeLen;
+
+        // Cache swing coordinates for rendering the raised sign above the grass
+        state.lastSwingX = swingX;
+        state.lastSwingY = swingY;
+        state.lastCharScale = charScale;
+
+        // Generous invisible touch target for swiping the silhouette
+        state.personBounds = { x: swingX, y: swingY - 12 * charScale, r: 48 };
+
+        const ropeHalfSpan = 16 * charScale;
+        const vibOffset = Math.sin(state.time * 38) * state.ropeVib * 1.9;
+
+        // Two thin vertical ropes stretching off the top edge
+        ctx.save();
+        ctx.strokeStyle = rgbCss(rope, 0.72);
+        ctx.lineWidth = 0.75;
+
+        const leftTopX = pivotX - ropeHalfSpan;
+        const rightTopX = pivotX + ropeHalfSpan;
+        const leftBotX = swingX - ropeHalfSpan;
+        const rightBotX = swingX + ropeHalfSpan;
+
+        ctx.beginPath();
+        ctx.moveTo(leftTopX, -20);
+        ctx.quadraticCurveTo(
+          (leftTopX + leftBotX) * 0.5 + vibOffset,
+          (pivotY + swingY) * 0.5,
+          leftBotX,
+          swingY + 5 * charScale
+        );
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(rightTopX, -20);
+        ctx.quadraticCurveTo(
+          (rightTopX + rightBotX) * 0.5 - vibOffset,
+          (pivotY + swingY) * 0.5,
+          rightBotX,
+          swingY + 5 * charScale
+        );
+        ctx.stroke();
+        ctx.restore();
+
+        // Mid-century modern angular paper-cutout silhouette
+        const wind = state.windStrength;
+        const t = state.time;
+        const lean = state.angle * 0.85;
+        const raise = Math.max(0, Math.min(1, state.signProgress));
+        const liftEase = 1 - Math.pow(1 - raise, 3);
+
+        ctx.save();
+        ctx.translate(swingX, swingY);
+        ctx.rotate(state.angle * 0.45);
+        ctx.scale(state.personFlip * charScale, charScale);
+
+        ctx.fillStyle = rgbCss(fg);
+        ctx.strokeStyle = rgbCss(fg);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Delicate curved wooden plank seat
+        ctx.beginPath();
+        ctx.moveTo(-22, 12);
+        ctx.quadraticCurveTo(0, 16, 22, 12);
+        ctx.quadraticCurveTo(21, 15, 0, 18);
+        ctx.quadraticCurveTo(-21, 15, -22, 12);
+        ctx.closePath();
+        ctx.fill();
+
+        if (state.personStyle === 'woman') {
+          const skirtSway = Math.sin(t * (2.0 + wind * 2.4) + state.angle * 4.0) * (1.5 + wind * 4.5);
+          const legKick = Math.sin(t * 1.4 + state.angle * 3.5) * (0.9 + wind * 2.0);
+
+          // Woman: Mid-century angular cutout with flared skirt & peeking bent legs
+          ctx.save();
+
+          // Small slender tapered vertical head
+          ctx.beginPath();
+          ctx.moveTo(-4 + lean * 2.5, -51);
+          ctx.lineTo(1.5 + lean * 2.5, -51.5);
+          ctx.lineTo(2 + lean * 2, -41);
+          ctx.lineTo(-1 + lean * 2, -37);
+          ctx.lineTo(-4.5 + lean * 2, -41);
+          ctx.closePath();
+          ctx.fill();
+
+          // Upright slightly curved angular torso, crisp hip bend & wide flared skirt
+          ctx.beginPath();
+          ctx.moveTo(-2 + lean * 2, -38);
+          ctx.lineTo(2.5 + lean * 2, -33);
+          ctx.quadraticCurveTo(5 + lean, -16, 4, -2);
+          ctx.lineTo(-9, 2);
+          ctx.lineTo(-27 - skirtSway * 0.85, 29);
+          ctx.quadraticCurveTo(-13 - skirtSway * 0.4, 37, 2 - skirtSway * 0.25, 32);
+          ctx.lineTo(-3, 12);
+          ctx.lineTo(12, 10);
+          ctx.quadraticCurveTo(15, 2, 12, -10);
+          ctx.lineTo(5 + lean * 2, -32);
+          ctx.closePath();
+          ctx.fill();
+
+          // Two peeking bent angular legs with little flat feet
+          ctx.strokeStyle = rgbCss(fg);
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'miter';
+
+          ctx.beginPath();
+          ctx.moveTo(-16 - skirtSway * 0.55, 31);
+          ctx.lineTo(-20 - skirtSway * 0.55 + legKick * 0.4, 41);
+          ctx.lineTo(-27 - skirtSway * 0.55 + legKick * 0.4, 41.5);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(-8 - skirtSway * 0.35, 33);
+          ctx.lineTo(-10 - skirtSway * 0.35 + legKick * 0.5, 44);
+          ctx.lineTo(-17 - skirtSway * 0.35 + legKick * 0.5, 44.5);
+          ctx.stroke();
+
+          // Thin expressive slightly curved arms gripping the swing ropes (back arm always holds rope)
+          ctx.lineWidth = 2.4;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(2 + lean * 1.8, -28);
+          ctx.quadraticCurveTo(-8, -22, -15, -34);
+          ctx.stroke();
+
+          // Front arm: holds rope when idle, smoothly lifts to grip the stick sign ("palito")
+          ctx.beginPath();
+          ctx.moveTo(4 + lean * 1.8, -27);
+          ctx.quadraticCurveTo(
+            lerp(-4, 16, liftEase),
+            lerp(-18, -42, liftEase),
+            lerp(15, 10, liftEase),
+            lerp(-32, -56, liftEase)
+          );
+          ctx.stroke();
+
+          ctx.restore();
+        } else {
+          const legSwing = Math.sin(t * 1.3 + state.angle * 3.5) * (0.9 + wind * 2.0);
+
+          // Man: Mid-century modernist angular cutout, slightly reclined back
+          ctx.save();
+
+          // Small upright almond head
+          ctx.beginPath();
+          ctx.ellipse(-6 + lean * 2.8, -45, 3.8, 6.2, -0.14, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Sleek angular wedge torso leaning slightly back toward the seat edge
+          ctx.beginPath();
+          ctx.moveTo(-5.5 + lean * 2, -37.5);
+          ctx.lineTo(-12.5 + lean * 1.4, -27);
+          ctx.quadraticCurveTo(-11, -7, -2, 13);
+          ctx.lineTo(13, 10);
+          ctx.lineTo(1, -18);
+          ctx.closePath();
+          ctx.fill();
+
+          // Sharp L-profile bent legs with flat horizontal feet
+          ctx.strokeStyle = rgbCss(fg);
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'butt';
+          ctx.lineJoin = 'miter';
+
+          ctx.beginPath();
+          ctx.moveTo(9, 10);
+          ctx.lineTo(17, 8);
+          ctx.lineTo(24 + legSwing * 0.5, 36);
+          ctx.lineTo(32 + legSwing * 0.5, 36);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(4, 11);
+          ctx.lineTo(11, 9);
+          ctx.lineTo(16 + legSwing * 0.4, 39);
+          ctx.lineTo(25 + legSwing * 0.4, 39);
+          ctx.stroke();
+
+          // Thin sleek arms extending to physically grip the swing ropes
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-5 + lean * 1.6, -28);
+          ctx.lineTo(-15, -35);
+          ctx.stroke();
+
+          // Front arm: holds rope when idle, smoothly animates up to grip the palito stick
+          ctx.beginPath();
+          ctx.moveTo(-2 + lean * 1.6, -26);
+          ctx.quadraticCurveTo(
+            lerp(6, 15, liftEase),
+            lerp(-29, -42, liftEase),
+            lerp(15, 10, liftEase),
+            lerp(-35, -56, liftEase)
+          );
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function drawGround() {
+        const w = state.width;
+        const h = state.height;
+        const p = state.groundCurrent;
+        const t = state.time;
+        const wind = state.windStrength;
+
+        // 1. Soft velvety root-shadow troughs & sunlit wave pools (clipped to horizon)
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, h + 10);
+        for (let x = 0; x <= w; x += 14) {
+          ctx.lineTo(x, getHorizonY(x));
+        }
+        ctx.lineTo(w, getHorizonY(w));
+        ctx.lineTo(w, h + 10);
+        ctx.closePath();
+        ctx.clip();
+
+        for (let i = 0; i < meadowTroughs.length; i++) {
+          const tr = meadowTroughs[i];
+          const tx = tr.xNorm * w;
+          const hy = getHorizonY(tx);
+          const ty = hy + tr.depth * (h - hy + 20);
+          const waveDrift = fastSin(t * (1.2 + wind * 1.4) + tr.phase) * (8 + wind * 16);
+
+          ctx.save();
+          ctx.translate(tx + waveDrift, ty);
+          ctx.rotate(tr.rot);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, tr.rx, tr.ry, 0, 0, Math.PI * 2);
+          ctx.fillStyle = rgbCss(tr.isLight ? p.highlight : p.deep, tr.alpha);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Tactile ripples on ground
+        for (let i = 0; i < state.ripples.length; i++) {
+          const rp = state.ripples[i];
+          ctx.beginPath();
+          ctx.ellipse(rp.x, rp.y, rp.r * 1.5, rp.r * 0.42, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = rgbCss(p.ridge, rp.alpha * 0.65);
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Cached bucket CSS color strings (zero allocations when settled)
+        const colorKey = `${Math.round(p.base[0])}_${Math.round(p.base[1])}_${Math.round(p.base[2])}`;
+        if (colorKey !== cachedBucketKey) {
+          cachedBucketKey = colorKey;
+          cachedBucketColors[0] = rgbCss(p.deep, 0.85);
+          cachedBucketColors[1] = rgbCss(p.mid, 0.88);
+          cachedBucketColors[2] = rgbCss(p.base, 0.9);
+          cachedBucketColors[3] = rgbCss(p.highlight, 0.78);
+          cachedBucketColors[4] = rgbCss(p.ridge, 0.58);
+        }
+
+        const speed = 0.72 + wind * 3.1;
+        const speedAlt = speed * 1.6;
+        const speedMainAlt = speed * 1.45;
+        const amp = 4.2 + wind * 26;
+        const ampFringe1 = amp * 0.65;
+        const ampFringe2 = amp * 0.28;
+        const ampMain2 = amp * 0.35;
+        const tSpeed = t * speed;
+        const tSpeedAlt = t * speedAlt;
+        const tSpeedMainAlt = t * speedMainAlt;
+
+        // 3. Dedicated dense horizon fringe (0.52-0.80px) feathering into the sky
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let b = 0; b < BUCKET_COUNT; b++) {
+          const arr = fringeBuckets[b];
+          ctx.beginPath();
+          ctx.strokeStyle = cachedBucketColors[b];
+          ctx.lineWidth = 0.52 + b * 0.07;
+          for (let i = 0; i < arr.length; i += STRAND_STRIDE) {
+            const bx = arr[i];
+            const by = arr[i + 1];
+            const len = arr[i + 2];
+            const bend = arr[i + 3];
+            const phase = arr[i + 4];
+            const waveBase = arr[i + 5];
+            const waveAlt = arr[i + 6];
+            const sway = sinLUT[((tSpeed + waveBase) * LUT_SCALE) & LUT_MASK] * ampFringe1
+              + sinLUT[((tSpeedAlt + waveAlt + phase) * LUT_SCALE) & LUT_MASK] * ampFringe2;
+            const tipX = bx + sway + bend * 12;
+            const tipY = by - len;
+            ctx.moveTo(bx, by + 2);
+            ctx.quadraticCurveTo(
+              bx + sway * 0.45,
+              by - len * 0.55,
+              tipX,
+              tipY
+            );
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 4. Main silky undulating meadow strands (0.58-0.94px) batched into 5 stroke() calls
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let b = 0; b < BUCKET_COUNT; b++) {
+          const arr = strandBuckets[b];
+          ctx.beginPath();
+          ctx.strokeStyle = cachedBucketColors[b];
+          ctx.lineWidth = 0.58 + b * 0.09;
+          for (let i = 0; i < arr.length; i += STRAND_STRIDE) {
+            const bx = arr[i];
+            const by = arr[i + 1];
+            const len = arr[i + 2];
+            const bend = arr[i + 3];
+            const phase = arr[i + 4];
+            const waveBase = arr[i + 5];
+            const waveAlt = arr[i + 6];
+            const sway = sinLUT[((tSpeed + waveBase) * LUT_SCALE) & LUT_MASK] * amp
+              + sinLUT[((tSpeedMainAlt + waveAlt + phase) * LUT_SCALE) & LUT_MASK] * ampMain2;
+            const tipX = bx + sway + bend * 16;
+            const tipY = by - len;
+            ctx.moveTo(bx, by);
+            ctx.quadraticCurveTo(
+              bx + sway * 0.48,
+              by - len * 0.56,
+              tipX,
+              tipY
+            );
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // =======================================================================
+      // 11. ANIMATION LOOP (FLUID 60FPS PHYSICS)
+      // =======================================================================
+      function update(dt) {
+        state.time += dt;
+
+        // Smooth Day/Night transition
+        const targetSky = state.isNight ? 1 : 0;
+        const prevSkyMix = state.skyMix;
+        state.skyMix = lerp(state.skyMix, targetSky, Math.min(1, dt * 4.5));
+        if (Math.abs(state.skyMix - prevSkyMix) > 0.0005) {
+          bgCacheDirty = true;
+        }
+
+        // Smooth meadow palette morph
+        const targetPal = GROUND_PALETTE[state.groundIndex];
+        const colorRate = Math.min(1, dt * 5.2);
+        const prevR = state.groundCurrent.base[0];
+        const prevG = state.groundCurrent.base[1];
+        const prevB = state.groundCurrent.base[2];
+        state.groundCurrent.base = lerpRgb(state.groundCurrent.base, targetPal.base, colorRate);
+        state.groundCurrent.deep = lerpRgb(state.groundCurrent.deep, targetPal.deep, colorRate);
+        state.groundCurrent.mid = lerpRgb(state.groundCurrent.mid, targetPal.mid, colorRate);
+        state.groundCurrent.highlight = lerpRgb(state.groundCurrent.highlight, targetPal.highlight, colorRate);
+        state.groundCurrent.ridge = lerpRgb(state.groundCurrent.ridge, targetPal.ridge, colorRate);
+        if (
+          Math.abs(state.groundCurrent.base[0] - prevR) > 0.08 ||
+          Math.abs(state.groundCurrent.base[1] - prevG) > 0.08 ||
+          Math.abs(state.groundCurrent.base[2] - prevB) > 0.08
+        ) {
+          bgCacheDirty = true;
+        }
+
+        // Smooth wind ramp with delicate breath-like modulation while recording
+        let desiredWind = state.targetWindStrength;
+        if (state.isRecording) {
+          const breathWave = (Math.sin(state.time * 2.4) * 0.5 + 0.5) * 0.11;
+          desiredWind = 0.42 + breathWave;
+        }
+        const windRate = state.isRecording ? Math.min(1, dt * 2.6) : Math.min(1, dt * 1.9);
+        state.windStrength = lerp(state.windStrength, desiredWind, windRate);
+        state.ropeVib = lerp(state.ropeVib, state.isRecording ? 0.18 : 0, Math.min(1, dt * 3.0));
+
+        // Fluid real-air pendulum physics
+        const breezePush = Math.sin(state.time * 0.85) * 0.075 * (0.65 + state.windStrength * 1.95)
+          + Math.sin(state.time * 1.9) * 0.02 * state.windStrength;
+        const gravityK = 2.05;
+        const damping = 0.99;
+        const accel = -gravityK * Math.sin(state.angle) + breezePush;
+        state.angleVel = (state.angleVel + accel * dt) * Math.pow(damping, dt * 60);
+        state.angle += state.angleVel * dt;
+
+        // Smooth sign lift/lower & gentle camera ease-in
+        const targetSign = state.signOpen ? 1 : 0;
+        state.signProgress = lerp(state.signProgress, targetSign, Math.min(1, dt * 6.2));
+        state.cameraZoom = lerp(state.cameraZoom, targetSign, Math.min(1, dt * 3.8));
+        state.signSlideX = lerp(state.signSlideX, state.signTargetSlideX, Math.min(1, dt * 10));
+
+        // Secondary damped inertia lag for held stick sign
+        const lagAccel = -14.0 * (state.signLagAngle - state.angleVel * 0.14) - 5.6 * state.signLagVel;
+        state.signLagVel += lagAccel * dt;
+        state.signLagAngle += state.signLagVel * dt;
+
+        // Expand & fade tactile ripples
+        for (let i = state.ripples.length - 1; i >= 0; i--) {
+          const rp = state.ripples[i];
+          rp.r += dt * (44 + state.windStrength * 64);
+          rp.alpha -= dt * 0.55;
+          if (rp.alpha <= 0.01) {
+            state.ripples.splice(i, 1);
+          }
+        }
+
+        checkDueReminders();
+      }
+
+      function render() {
+        // 1. Sky & bgCache
+        drawSky();
+
+        const zoom = 1 + state.cameraZoom * 0.14;
+        const camX = state.width * 0.34;
+        const camY = state.height * 0.54;
+
+        ctx.save();
+        if (zoom > 1.001) {
+          ctx.translate(camX, camY);
+          ctx.scale(zoom, zoom);
+          ctx.translate(-camX, -camY);
+        }
+
+        // 2. Swing & Silhouette
+        drawSwingAndPerson();
+
+        // 3. Grass strands & horizonFringe
+        drawGround();
+
+        // 4. Raised Reminder Sign (when active)
+        if (state.signProgress > 0.01) {
+          const fg = lerpRgb(SKY_THEMES.day.fg, SKY_THEMES.night.fg, state.skyMix);
+          drawReminderSign(state.lastSwingX, state.lastSwingY, state.lastCharScale, fg);
+        }
+
+        ctx.restore();
+      }
+
+      function animate(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - state.lastFrame) / 1000));
+        state.lastFrame = now;
+        update(dt);
+        render();
+        requestAnimationFrame(animate);
+      }
+
+      // =======================================================================
+      // 12. UNIFIED GESTURAL CONTROLS (POINTER EVENTS)
+      // =======================================================================
+      let pointerDown = false;
+      let startX = 0;
+      let startY = 0;
+      let downZone = 'sky';
+      let holdTimer = null;
+      let didHoldRecord = false;
+      let lastSkyTapTime = 0;
+
+      function isInsideRect(x, y, rect) {
+        return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+      }
+
+      function isInsideCircle(x, y, c) {
+        const dx = x - c.x;
+        const dy = y - c.y;
+        return dx * dx + dy * dy <= c.r * c.r;
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        ensureAudioUnlocked();
+        pointerDown = true;
+        didHoldRecord = false;
+        startX = e.clientX;
+        startY = e.clientY;
+
+        if (state.signOpen && isInsideRect(startX, startY, state.signBounds)) {
+          downZone = 'sign';
+        } else if (isInsideCircle(startX, startY, state.personBounds)) {
+          downZone = 'person';
+        } else if (startY >= getHorizonY(startX)) {
+          downZone = 'ground';
+          holdTimer = window.setTimeout(() => {
+            if (pointerDown && downZone === 'ground') {
+              didHoldRecord = true;
+              startRecording(startX, startY);
+            }
+          }, 350);
+        } else {
+          downZone = 'sky';
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!pointerDown) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (downZone === 'ground' && !didHoldRecord && dist > 14 && holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+
+        if (downZone === 'sign' && Math.abs(dx) > 4) {
+          state.signTargetSlideX = dx * 0.45;
+        }
+      });
+
+      function handlePointerEnd(e) {
+        if (!pointerDown) return;
+        pointerDown = false;
+
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+
+        if (didHoldRecord) {
+          stopRecording();
+          didHoldRecord = false;
+          return;
+        }
+
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+
+        if (downZone === 'sign') {
+          state.signTargetSlideX = 0;
+          const active = getActiveReminders();
+          if (absX > 42 && active.length > 1) {
+            if (dx < 0) {
+              state.activeIndex = (state.activeIndex + 1) % active.length;
+            } else {
+              state.activeIndex = (state.activeIndex - 1 + active.length) % active.length;
+            }
+          } else if (absX < 14 && absY < 14) {
+            acknowledgeCurrentReminder();
+          }
+          return;
+        }
+
+        if (downZone === 'person' && absX > 36) {
+          state.personStyle = state.personStyle === 'man' ? 'woman' : 'man';
+          state.personFlip = -state.personFlip;
+          savePrefs();
+          return;
+        }
+
+        if (downZone === 'ground' && absX > 40) {
+          if (dx < 0) {
+            state.groundIndex = (state.groundIndex + 1) % GROUND_PALETTE.length;
+          } else {
+            state.groundIndex = (state.groundIndex - 1 + GROUND_PALETTE.length) % GROUND_PALETTE.length;
+          }
+          savePrefs();
+          return;
+        }
+
+        if (downZone === 'sky') {
+          if (absX > 48 || absY > 48) {
+            state.isNight = !state.isNight;
+            document.body.classList.toggle('night', state.isNight);
+            savePrefs();
+          } else if (absX < 12 && absY < 12 && startY < state.height * 0.34) {
+            const now = Date.now();
+            if (now - lastSkyTapTime < 340) {
+              lastSkyTapTime = 0;
+              triggerTestReminder();
+            } else {
+              lastSkyTapTime = now;
+            }
+          }
+        }
+      }
+
+      canvas.addEventListener('pointerup', handlePointerEnd);
+      canvas.addEventListener('pointercancel', handlePointerEnd);
+      canvas.addEventListener('touchstart', ensureAudioUnlocked, { passive: true });
+
+      // Guaranteed immediate initialization on load
+      resizeCanvas();
+      render();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>

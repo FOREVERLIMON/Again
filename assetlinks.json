@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.netlify.frolicking_syrniki_c14ff8.twa",
+        "sha256_cert_fingerprints": ["D1:66:29:20:50:79:34:15:86:64:02:01:A8:A1:C1:59:DC:71:1F:82:16:7A:73:51:CE:69:51:99:99:AC:F0:43"]
+      }
+    }]
