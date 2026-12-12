@@ -1,10 +1,10 @@
 {
-  "id": "/",
+  "id": "/Again/",
   "name": "Again",
   "short_name": "Again",
   "description": "Recordatorios minimalistas y poéticos por voz.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/Again/",
+  "scope": "/Again/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F5EFE6",
